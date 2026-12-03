@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Trợ Lý Cờ Vua — Phân Tích &amp; Chơi Cờ AI</title>
+  <link rel="stylesheet" href="./src/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M5 20h14"/>
+            <path d="M7 20l1-5-2-2 1-4 4-3 3 1 3 4-3 2 2 7"/>
+            <circle cx="11.5" cy="9.5" r="0.8" fill="currentColor"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>Trợ Lý Cờ Vua</h1>
+          <span class="brand-subtitle">Phân tích nước đi &amp; Đấu AI</span>
+        </div>
+      </div>
+
+      <nav class="mode-switcher" role="tablist" aria-label="Chế độ chơi">
+        <button id="mode-play-btn" class="mode-btn active" role="tab" aria-selected="true" data-mode="play">
+          Chơi với AI
+        </button>
+        <button id="mode-assist-btn" class="mode-btn" role="tab" aria-selected="false" data-mode="assist">
+          Trợ lý phân tích
+        </button>
+        <button id="mode-screen-btn" class="mode-btn" role="tab" aria-selected="false" data-mode="screen">
+          Theo dõi màn hình
+        </button>
+      </nav>
+
+      <div class="header-actions">
+        <button id="btn-always-on-top" class="icon-btn hidden" type="button" title="Ghim cửa sổ luôn nổi trên cùng" aria-label="Ghim cửa sổ luôn nổi trên cùng" aria-pressed="false">
+          <span aria-hidden="true">📌</span>
+          <span class="icon-btn-label" id="always-on-top-label">Ghim cửa sổ</span>
+        </button>
+        <button id="btn-sound" class="icon-btn" title="Bật/Tắt âm thanh" aria-label="Bật hoặc tắt âm thanh">
+          <span id="sound-icon" aria-hidden="true">🔊</span>
+          <span class="icon-btn-label" id="sound-label">Âm thanh</span>
+        </button>
+        <button id="btn-flip-header" class="icon-btn" title="Xoay bàn cờ" aria-label="Xoay bàn cờ">
+          <span aria-hidden="true">⇅</span>
+          <span class="icon-btn-label">Xoay</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="workspace">
+      <!-- Left: Board & Eval Bar -->
+      <section class="board-column" aria-label="Bàn cờ">
+        <!-- Top Player Bar -->
+        <div class="player-bar" id="player-top">
+          <div class="player-identity">
+            <span class="side-dot side-black" id="top-side-dot"></span>
+            <span class="player-name" id="top-player-name">Đen (AI)</span>
+            <span class="turn-pill hidden" id="top-turn-pill">Đến lượt</span>
+          </div>
+          <div class="captured-row">
+            <div class="captured-pieces" id="top-captured"></div>
+            <span class="material-diff hidden" id="top-material-diff"></span>
+          </div>
+        </div>
+
+        <!-- Eval Bar + Interactive Board -->
+        <div class="board-stage">
+          <div class="eval-bar-container" title="Thanh đánh giá ưu thế Trắng / Đen" aria-label="Thanh đánh giá thế cờ">
+            <div class="eval-bar" id="eval-bar">
+              <div class="eval-fill-white" id="eval-fill-white" style="height: 50%;"></div>
+              <div class="eval-midline"></div>
+              <span class="eval-label eval-label-top" id="eval-label-top"></span>
+              <span class="eval-label eval-label-bottom" id="eval-label-bottom">0.0</span>
+            </div>
+          </div>
+
+          <div class="board-wrapper" id="board-wrapper">
+            <div id="board" class="chessboard" role="grid" aria-label="Bàn cờ vua 8x8"></div>
+
+            <!-- SVG Arrow Overlay for AI Suggestions -->
+            <svg id="arrow-overlay" class="arrow-overlay" viewBox="0 0 800 800" preserveAspectRatio="none" aria-hidden="true"></svg>
+
+            <!-- Promotion Picker Modal -->
+            <div id="promotion-modal" class="promotion-modal hidden" role="dialog" aria-modal="true" aria-label="Chọn quân phong cấp">
+              <div class="promotion-card">
+                <div class="promotion-title">Chọn quân phong cấp</div>
+                <div class="promotion-choices" id="promotion-choices"></div>
+                <button id="promotion-cancel" class="btn btn-ghost btn-sm" type="button">Hủy</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Player Bar -->
+        <div class="player-bar" id="player-bottom">
+          <div class="player-identity">
+            <span class="side-dot side-white" id="bottom-side-dot"></span>
+            <span class="player-name" id="bottom-player-name">Trắng (Bạn)</span>
+            <span class="turn-pill" id="bottom-turn-pill">Đến lượt</span>
+          </div>
+          <div class="captured-row">
+            <div class="captured-pieces" id="bottom-captured"></div>
+            <span class="material-diff hidden" id="bottom-material-diff"></span>
+          </div>
+        </div>
+
+        <!-- Status Strip -->
+        <div class="status-banner" id="status-banner" role="status" aria-live="polite">
+          <div class="status-main">
+            <span class="status-dot" id="status-dot"></span>
+            <span id="status-text">Lượt Trắng đi</span>
+          </div>
+          <div class="thinking-badge hidden" id="thinking-badge">
+            <span class="spinner" aria-hidden="true"></span>
+            <span id="thinking-text">Đang phân tích...</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Controls, AI Suggestions, History, FEN/PGN -->
+      <aside class="sidebar">
+        <!-- Controls Card -->
+        <section class="panel controls-panel">
+          <!-- Play vs AI Settings -->
+          <div id="play-controls" class="mode-panel">
+            <div class="control-row">
+              <label class="control-label">Chọn bên</label>
+              <div class="segmented" id="side-selector">
+                <button type="button" class="seg-btn active" data-side="w">♔ Trắng</button>
+                <button type="button" class="seg-btn" data-side="b">♚ Đen</button>
+              </div>
+            </div>
+
+            <div class="control-row">
+              <label class="control-label" for="difficulty-select">Cấp độ AI</label>
+              <div class="segmented segmented-4" id="difficulty-selector">
+                <button type="button" class="seg-btn" data-level="easy">Dễ</button>
+                <button type="button" class="seg-btn active" data-level="medium">Trung bình</button>
+                <button type="button" class="seg-btn" data-level="hard">Khó</button>
+                <button type="button" class="seg-btn" data-level="master">Cao thủ</button>
+              </div>
+            </div>
+
+            <button id="btn-hint" class="btn btn-primary btn-full" type="button">
+              <span aria-hidden="true">💡</span> Gợi ý nước đi
+            </button>
+          </div>
+
+          <!-- Assistant Mode Settings -->
+          <div id="assist-controls" class="mode-panel hidden">
+            <p class="assist-desc">
+              Nhập nước đi cho cả Trắng và Đen để phân tích thế cờ trực tiếp và xem 3 nước đi tốt nhất.
+            </p>
+            <div class="assist-row">
+              <label class="toggle-switch" for="auto-hint-toggle">
+                <input type="checkbox" id="auto-hint-toggle" checked />
+                <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                <span class="toggle-label">Tự động gợi ý</span>
+              </label>
+              <button id="btn-analyze-now" class="btn btn-primary btn-sm" type="button">
+                Phân tích ngay
+              </button>
+            </div>
+          </div>
+
+          <!-- Screen Tracker Mode Settings -->
+          <div id="screen-controls" class="mode-panel hidden">
+            <video id="screen-video" class="hidden" autoplay playsinline muted></video>
+
+            <div class="screen-status-row">
+              <div id="screen-status-badge" class="screen-status-badge status-idle" role="status" aria-live="polite">
+                <span id="screen-status-dot" class="screen-status-dot"></span>
+                <span id="screen-status-text">Chưa chia sẻ màn hình</span>
+              </div>
+              <span id="screen-calib-badge" class="calib-badge">Chưa hiệu chuẩn</span>
+            </div>
+
+            <div class="screen-capture-actions">
+              <button id="btn-screen-share" class="btn btn-primary btn-sm" type="button">
+                <span aria-hidden="true">🖥</span> Chọn màn hình / cửa sổ
+              </button>
+              <button id="btn-screen-stop" class="btn btn-danger-soft btn-sm" type="button" disabled>
+                ■ Dừng chia sẻ
+              </button>
+            </div>
+
+            <div id="screen-preview-wrap" class="screen-preview-wrap">
+              <canvas id="screen-preview-canvas" class="screen-preview-canvas" width="360" height="220"></canvas>
+              <div id="screen-preview-placeholder" class="screen-preview-placeholder">
+                <div class="placeholder-icon" aria-hidden="true">📺</div>
+                <div class="placeholder-title">Chưa có luồng màn hình</div>
+                <div class="placeholder-sub">Nhấn <strong>Chọn màn hình / cửa sổ</strong> rồi kéo khung 8×8 khớp bàn cờ.</div>
+              </div>
+            </div>
+
+            <div class="screen-align-row">
+              <button id="btn-screen-autodetect" class="btn btn-secondary btn-sm" type="button" disabled>
+                ✦ Tự động tìm bàn cờ
+              </button>
+              <div class="segmented" id="screen-orientation-selector" aria-label="Chiều bàn cờ">
+                <button type="button" class="seg-btn active" data-flipped="false">Trắng ở dưới</button>
+                <button type="button" class="seg-btn" data-flipped="true">Đen ở dưới</button>
+              </div>
+            </div>
+
+            <div class="screen-track-actions">
+              <button id="btn-screen-toggle-track" class="btn btn-primary btn-full" type="button" disabled>
+                ▶ Bắt đầu theo dõi
+              </button>
+              <div class="screen-sub-grid">
+                <button id="btn-screen-calibrate" class="btn btn-secondary btn-sm" type="button" disabled title="Học mẫu quân cờ từ thế cờ ban đầu">
+                  ◎ Hiệu chuẩn (Thế ban đầu)
+                </button>
+                <button id="btn-screen-sync-ref" class="btn btn-secondary btn-sm" type="button" disabled title="Đặt khung hình hiện tại làm mốc so sánh">
+                  ⟳ Đặt mốc hiện tại
+                </button>
+              </div>
+              <button id="btn-screen-recognize" class="btn btn-ghost btn-sm btn-full" type="button" disabled title="Nhận diện lại toàn bộ 64 ô từ màn hình (cần hiệu chuẩn trước)">
+                ⊞ Nhận diện toàn bàn cờ
+              </button>
+            </div>
+          </div>
+
+          <!-- Common Board Actions -->
+          <div class="action-grid">
+            <button id="btn-undo" class="btn btn-secondary" type="button" title="Hoàn tác (Ctrl+Z)" disabled>
+              ↶ Hoàn tác
+            </button>
+            <button id="btn-redo" class="btn btn-secondary" type="button" title="Làm lại (Ctrl+Y)" disabled>
+              ↷ Làm lại
+            </button>
+            <button id="btn-new-game" class="btn btn-secondary" type="button" title="Bắt đầu ván mới">
+              ⟳ Ván mới
+            </button>
+            <button id="btn-flip" class="btn btn-secondary" type="button" title="Xoay bàn cờ (F)">
+              ⇅ Xoay bàn
+            </button>
+          </div>
+        </section>
+
+        <!-- AI Engine & Self-Learning (GPU CUDA) Card -->
+        <section class="panel nn-panel" id="nn-panel" aria-label="AI Engine và Tự học GPU CUDA">
+          <div class="panel-header nn-panel-header">
+            <h2>AI Engine &amp; Tự học (GPU CUDA)</h2>
+            <span id="nn-status-badge" class="nn-status-badge nn-offline" role="status" aria-live="polite">
+              ⚪ JS CPU (Server NN chưa bật)
+            </span>
+          </div>
+
+          <div class="nn-engine-row">
+            <label class="control-label" for="select-ai-engine">Bộ máy AI</label>
+            <select id="select-ai-engine" class="nn-select" aria-label="Chọn bộ máy phân tích AI">
+              <option value="nn-cuda" selected>Mạng Nơ-ron GPU (CUDA)</option>
+              <option value="js-cpu">JS Cổ điển (CPU)</option>
+            </select>
+          </div>
+
+          <div id="nn-stats-text" class="nn-stats-text">
+            Đã học: 0 ván • Bước: 0 • Loss: --
+          </div>
+
+          <div id="nn-live" class="nn-live" hidden>
+            <div id="nn-live-board" class="nn-live-board" role="img" aria-label="Ván tự đấu đang chạy"></div>
+            <div id="nn-live-caption" class="nn-live-caption" aria-live="off"></div>
+          </div>
+
+          <div class="nn-actions">
+            <button id="btn-nn-selfplay" class="btn btn-secondary btn-sm" type="button" disabled title="Hai bên AI (cùng một mạng nơ-ron) tự đấu nhiều ván song song trên GPU và học liên tục cho tới khi bấm dừng">
+              ⚡ Tự học liên tục (GPU)
+            </button>
+            <button id="btn-nn-learn-game" class="btn btn-secondary btn-sm" type="button" disabled title="Gửi ván cờ hiện tại cho mạng nơ-ron học">
+              🧠 Học ván này
+            </button>
+          </div>
+        </section>
+
+        <!-- AI Analysis & Top-3 Suggestions Card -->
+        <section class="panel analysis-panel">
+          <div class="panel-header">
+            <h2>Phân tích &amp; Gợi ý</h2>
+            <div class="analysis-meta">
+              <span class="eval-badge" id="analysis-eval-badge">0.0</span>
+              <span class="depth-badge hidden" id="analysis-depth-badge">Độ sâu 0</span>
+            </div>
+          </div>
+
+          <!-- Win/Draw/Loss from the neural network search (hidden for the JS engine) -->
+          <div id="wdl-row" class="wdl-row hidden" role="img" aria-label="">
+            <div class="wdl-bar" aria-hidden="true">
+              <span class="wdl-seg wdl-white" id="wdl-seg-white"></span>
+              <span class="wdl-seg wdl-draw" id="wdl-seg-draw"></span>
+              <span class="wdl-seg wdl-black" id="wdl-seg-black"></span>
+            </div>
+            <div class="wdl-text" id="wdl-text" aria-hidden="true"></div>
+          </div>
+
+          <!-- Blunder / Mistake Badge -->
+          <div id="move-quality-banner" class="move-quality-banner hidden" role="status">
+            <span class="quality-badge" id="quality-badge"></span>
+            <span class="quality-text" id="quality-text"></span>
+          </div>
+
+          <div id="suggestions-list" class="suggestions-list">
+            <div class="empty-state">
+              Nhấn <strong>Gợi ý nước đi</strong> hoặc chuyển sang chế độ <strong>Trợ lý phân tích</strong> để xem các nước đi đề xuất.
+            </div>
+          </div>
+        </section>
+
+        <!-- Move History Card -->
+        <section class="panel history-panel">
+          <div class="panel-header">
+            <h2>Lịch sử nước đi</h2>
+            <span class="muted-count" id="move-count-badge">0 nước</span>
+          </div>
+          <div class="history-scroll" id="history-scroll">
+            <div id="move-history" class="move-history">
+              <div class="empty-state">Chưa có nước đi nào.</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- FEN / PGN Tools Card -->
+        <section class="panel tools-panel">
+          <div class="panel-header">
+            <h2>FEN &amp; PGN</h2>
+            <button id="btn-copy-pgn" class="btn btn-ghost btn-xs" type="button">Sao chép PGN</button>
+          </div>
+          <div class="fen-row">
+            <input
+              id="fen-input"
+              class="fen-input"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              aria-label="Chuỗi FEN"
+              placeholder="Dán chuỗi FEN tại đây..."
+            />
+          </div>
+          <div class="fen-actions">
+            <button id="btn-load-fen" class="btn btn-secondary btn-sm" type="button">Tải FEN</button>
+            <button id="btn-copy-fen" class="btn btn-secondary btn-sm" type="button">Sao chép FEN</button>
+          </div>
+          <div id="fen-error" class="fen-error hidden" role="alert"></div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Desktop Capture Source Picker Modal -->
+  <div id="source-picker-modal" class="source-modal hidden" role="dialog" aria-modal="true" aria-labelledby="source-picker-title">
+    <div class="source-modal-backdrop" id="source-picker-backdrop"></div>
+    <div class="source-modal-card">
+      <div class="source-modal-header">
+        <div>
+          <h2 id="source-picker-title">Chọn màn hình hoặc cửa sổ</h2>
+          <p class="source-modal-subtitle">Chọn màn hình hoặc cửa sổ đang mở bàn cờ để tự động theo dõi.</p>
+        </div>
+        <div class="source-modal-actions">
+          <button id="btn-source-refresh" class="btn btn-secondary btn-sm" type="button">
+            ⟳ Làm mới
+          </button>
+          <button id="btn-source-close" class="btn btn-ghost btn-sm" type="button" aria-label="Đóng">
+            ✕ Đóng
+          </button>
+        </div>
+      </div>
+
+      <div id="source-picker-body" class="source-modal-body">
+        <div id="source-picker-loading" class="source-picker-state hidden">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Đang tải danh sách màn hình và cửa sổ...</span>
+        </div>
+        <div id="source-picker-error" class="source-picker-state source-picker-error hidden" role="alert"></div>
+        <div id="source-picker-empty" class="source-picker-state hidden">
+          Không tìm thấy màn hình hoặc cửa sổ nào. Nhấn <strong>Làm mới</strong> để thử lại.
+        </div>
+
+        <div id="source-screens-section" class="source-section hidden">
+          <h3 class="source-section-title">Màn hình</h3>
+          <div id="source-screens-grid" class="source-grid"></div>
+        </div>
+
+        <div id="source-windows-section" class="source-section hidden">
+          <h3 class="source-section-title">Cửa sổ ứng dụng</h3>
+          <div id="source-windows-grid" class="source-grid"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>

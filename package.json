@@ -1,0 +1,53 @@
+{
+  "name": "chess-assistant",
+  "version": "1.0.0",
+  "description": "Zero-dependency ES module chess engine, AI, and Vietnamese Chess Assistant web app",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "test": "node tests/engine.test.mjs",
+    "start": "node serve.mjs",
+    "desktop": "electron .",
+    "build:exe": "npm run build:core && electron-builder --win portable --x64",
+    "nn:server": "python ai-server/server.py",
+    "build:core": "node chess-core/build.mjs"
+  },
+  "build": {
+    "appId": "com.trolycovua.app",
+    "productName": "TroLyCoVua",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "index.html",
+      "src/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "ai-server",
+        "to": "ai-server",
+        "filter": [
+          "**/*",
+          "!.venv/**",
+          "!__pycache__/**",
+          "!data/**"
+        ]
+      }
+    ],
+    "win": {
+      "target": [
+        "portable"
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "TroLyCoVua.exe"
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.5.0",
+    "electron-builder": "^26.18.0"
+  }
+}

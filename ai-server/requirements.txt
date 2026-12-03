@@ -1,0 +1,4 @@
+# PyTorch CUDA Neural Chess Server dependencies
+# For NVIDIA CUDA GPU acceleration, install via setup_cuda.ps1 or:
+#   pip install torch --index-url https://download.pytorch.org/whl/cu124
+torch>=2.2.0
