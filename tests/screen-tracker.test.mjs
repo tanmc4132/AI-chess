@@ -682,6 +682,36 @@ test('recognizeFullBoard reconstructs a mid-game board accurately (normal and fl
   }
 });
 
+const gridOf = (game) => game.getBoard().map((row) => row.map((c) => (c ? c.color + c.type : null)));
+
+test('calibrateFromGrid learns templates from a mid-game position (joining a game in progress)', () => {
+  const midGame = new ChessGame('r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 7');
+  const later = new ChessGame('r1bq1rk1/ppp2ppp/2n2n2/2bpp3/2B1P3/2NP1N2/PPP2PPP/R1BQR1K1 w - - 0 8');
+  for (const flipped of [false, true]) {
+    const tracker = new ScreenBoardTracker({ flipped });
+    const fMid = extractSquareFeatures(renderBoard(midGame, { boardSize: 256, flipped }), fullRoi(256));
+    assert.equal(tracker.calibrateFromGrid(fMid, gridOf(midGame)).ok, true);
+    const fLater = extractSquareFeatures(renderBoard(later, { boardSize: 256, flipped }), fullRoi(256));
+    assert.equal(tracker.recognizeFullBoard(fLater).fenPlacement, later.toFen().split(' ')[0]);
+  }
+});
+
+test('calibrateFromGrid reports missing piece types, and reuses existing templates for them', () => {
+  const noQueens = new ChessGame('r1b2rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1B2RK1 w - - 0 9');
+  const fNoQ = extractSquareFeatures(renderBoard(noQueens, { boardSize: 256 }), fullRoi(256));
+
+  const fresh = new ScreenBoardTracker();
+  const res = fresh.calibrateFromGrid(fNoQ, gridOf(noQueens));
+  assert.equal(res.ok, false);
+  assert.deepEqual(res.missing.sort(), ['bq', 'wq']);
+  assert.equal(fresh.hasTemplates(), false);
+
+  const tracker = new ScreenBoardTracker();
+  tracker.calibrateFromStartPosition(extractSquareFeatures(renderBoard(new ChessGame(), { boardSize: 256 }), fullRoi(256)));
+  assert.equal(tracker.calibrateFromGrid(fNoQ, gridOf(noQueens)).ok, true);
+  assert.equal(tracker.recognizeFullBoard(fNoQ).fenPlacement, noQueens.toFen().split(' ')[0]);
+});
+
 // ============================================================================
 // 6. End-to-End Pipeline: ScreenBoardTracker -> ChessGame -> ChessAI
 // ============================================================================

@@ -38,13 +38,6 @@ const REASON_MAP = {
   insufficient_material: 'Hòa cờ (Không đủ lực lượng chiếu hết)',
 };
 
-const LEVEL_NAMES_VI = {
-  easy: 'Dễ',
-  medium: 'Trung bình',
-  hard: 'Khó',
-  master: 'Cao thủ',
-};
-
 const desktopAPI = typeof window !== 'undefined' && window.desktopAPI?.isDesktop ? window.desktopAPI : null;
 const isDesktopApp = Boolean(desktopAPI);
 
@@ -67,10 +60,6 @@ const offscreenCanvas = document.createElement('canvas');
 const offscreenCtx = offscreenCanvas.getContext('2d', { willReadFrequently: true });
 
 const state = {
-  mode: isDesktopApp ? 'screen' : 'play', // 'play' | 'assist' | 'screen'
-  playerSide: 'w', // 'w' | 'b'
-  difficulty: 'medium', // 'easy' | 'medium' | 'hard' | 'master'
-  autoHint: true,
   flipped: false,
   alwaysOnTop: false,
 
@@ -123,6 +112,7 @@ const state = {
 
   // Screen Tracker state
   screen: {
+    resyncTurn: 'w', // side to move on screen, used by "Định hình lại thế cờ"
     stream: null,
     sharing: false,
     tracking: false,
@@ -147,11 +137,6 @@ const state = {
 
 // DOM Elements
 const els = {
-  modePlayBtn: document.getElementById('mode-play-btn'),
-  modeAssistBtn: document.getElementById('mode-assist-btn'),
-  modeScreenBtn: document.getElementById('mode-screen-btn'),
-  playControls: document.getElementById('play-controls'),
-  assistControls: document.getElementById('assist-controls'),
   screenControls: document.getElementById('screen-controls'),
 
   screenVideo: document.getElementById('screen-video'),
@@ -170,12 +155,9 @@ const els = {
   btnScreenCalibrate: document.getElementById('btn-screen-calibrate'),
   btnScreenSyncRef: document.getElementById('btn-screen-sync-ref'),
   btnScreenRecognize: document.getElementById('btn-screen-recognize'),
+  btnScreenCalibrateCurrent: document.getElementById('btn-screen-calibrate-current'),
+  screenTurnSelector: document.getElementById('screen-turn-selector'),
 
-  sideSelector: document.getElementById('side-selector'),
-  difficultySelector: document.getElementById('difficulty-selector'),
-  btnHint: document.getElementById('btn-hint'),
-  autoHintToggle: document.getElementById('auto-hint-toggle'),
-  btnAnalyzeNow: document.getElementById('btn-analyze-now'),
 
   btnUndo: document.getElementById('btn-undo'),
   btnRedo: document.getElementById('btn-redo'),
@@ -301,10 +283,6 @@ function canUserInteractWithColor(color) {
   if (status.isOver) return false;
   if (state.pendingPromotion) return false;
   if (color !== status.turn) return false;
-  if (state.mode === 'play') {
-    if (state.isThinking) return false;
-    return color === state.playerSide;
-  }
   return true;
 }
 
@@ -509,13 +487,7 @@ function renderPlayerBars() {
   const topColor = state.flipped ? 'w' : 'b';
   const bottomColor = state.flipped ? 'b' : 'w';
 
-  const getLabel = (color) => {
-    const colorName = color === 'w' ? 'Trắng' : 'Đen';
-    if (state.mode === 'assist') return colorName;
-    if (state.mode === 'screen') return `${colorName} (Màn hình)`;
-    if (color === state.playerSide) return `${colorName} (Bạn)`;
-    return `${colorName} (AI · ${LEVEL_NAMES_VI[state.difficulty] || state.difficulty})`;
-  };
+  const getLabel = (color) => `${color === 'w' ? 'Trắng' : 'Đen'} (Màn hình)`;
 
   // Top bar
   els.topSideDot.className = `side-dot ${topColor === 'w' ? 'side-white' : 'side-black'}`;
@@ -694,13 +666,7 @@ function renderSuggestions() {
   }
 
   if (!state.suggestions || state.suggestions.length === 0) {
-    if (state.mode === 'play') {
-      els.suggestionsList.innerHTML = `<div class="empty-state">Nhấn <strong>Gợi ý nước đi</strong> để AI phân tích 3 phương án tốt nhất.</div>`;
-    } else if (state.mode === 'screen') {
-      els.suggestionsList.innerHTML = `<div class="empty-state">Chia sẻ màn hình và nhấn <strong>Bắt đầu theo dõi</strong> để tự động phân tích nước đi tốt nhất.</div>`;
-    } else {
-      els.suggestionsList.innerHTML = `<div class="empty-state">Nhấn <strong>Phân tích ngay</strong> hoặc bật <strong>Tự động gợi ý</strong> để xem đề xuất.</div>`;
-    }
+    els.suggestionsList.innerHTML = `<div class="empty-state">Chia sẻ màn hình và nhấn <strong>Bắt đầu theo dõi</strong> để tự động phân tích nước đi tốt nhất.</div>`;
     return;
   }
 
@@ -800,31 +766,8 @@ function renderHistory() {
 }
 
 function renderControls() {
-  els.modePlayBtn.classList.toggle('active', state.mode === 'play');
-  els.modePlayBtn.setAttribute('aria-selected', String(state.mode === 'play'));
-  els.modeAssistBtn.classList.toggle('active', state.mode === 'assist');
-  els.modeAssistBtn.setAttribute('aria-selected', String(state.mode === 'assist'));
-  els.modeScreenBtn.classList.toggle('active', state.mode === 'screen');
-  els.modeScreenBtn.setAttribute('aria-selected', String(state.mode === 'screen'));
-
-  els.playControls.classList.toggle('hidden', state.mode !== 'play');
-  els.assistControls.classList.toggle('hidden', state.mode !== 'assist');
-  els.screenControls.classList.toggle('hidden', state.mode !== 'screen');
-
-  for (const btn of els.sideSelector.querySelectorAll('.seg-btn')) {
-    btn.classList.toggle('active', btn.dataset.side === state.playerSide);
-  }
-  for (const btn of els.difficultySelector.querySelectorAll('.seg-btn')) {
-    btn.classList.toggle('active', btn.dataset.level === state.difficulty);
-  }
-
-  els.autoHintToggle.checked = state.autoHint;
   els.btnUndo.disabled = !game.canUndo();
   els.btnRedo.disabled = !game.canRedo();
-
-  const status = game.getStatus();
-  els.btnHint.disabled = status.isOver || state.isThinking;
-  els.btnAnalyzeNow.disabled = status.isOver || state.isThinking;
 }
 
 function syncFenInput() {
@@ -1485,67 +1428,10 @@ function attemptMove(from, to, promotion = null) {
     return true;
   }
 
-  if (state.mode === 'play') {
-    if (game.getTurn() !== state.playerSide) {
-      triggerAiMove();
-    }
-  } else if (state.mode === 'assist' && state.autoHint) {
-    runAnalysis({ checkBlunder: true });
-  } else if (state.mode === 'screen') {
-    syncTrackerAfterBoardChange({ silent: true });
-    runAnalysis({ checkBlunder: true });
-  }
+  syncTrackerAfterBoardChange({ silent: true });
+  runAnalysis({ checkBlunder: true });
 
   return true;
-}
-
-function triggerAiMove() {
-  const status = game.getStatus();
-  if (status.isOver) return;
-
-  cancelAsyncWork();
-  const reqId = state.requestId;
-  state.isThinking = true;
-  state.thinkingLabel = 'AI đang suy nghĩ...';
-  renderThinking();
-  renderControls();
-
-  setTimeout(() => {
-    if (reqId !== state.requestId) return;
-    try {
-      const snapshot = game.clone();
-      const res = ai.chooseMove(snapshot, state.difficulty);
-      if (reqId !== state.requestId) return;
-
-      state.isThinking = false;
-      if (res && res.move) {
-        if (Number.isFinite(res.evalCp)) state.evalCp = res.evalCp;
-        state.mateIn = res.mateIn ?? null;
-        state.analysisMeta = {
-          depthReached: res.depthReached || (state.difficulty === 'master' ? 4 : 3),
-          fromBook: Boolean(res.fromBook),
-        };
-
-        const executed = game.makeMove({
-          from: res.move.from,
-          to: res.move.to,
-          promotion: res.move.promotion || undefined,
-        });
-        if (executed) {
-          sound.playForMove(executed, game.getStatus());
-        }
-      }
-      renderAll();
-      if (game.getStatus().isOver) {
-        maybeAutoLearnFinishedGame();
-      }
-    } catch (err) {
-      state.isThinking = false;
-      renderAll();
-      showToast('Lỗi khi AI tính toán nước đi.');
-      console.error(err);
-    }
-  }, 45);
 }
 
 function runAnalysis({ checkBlunder = false } = {}) {
@@ -1566,8 +1452,8 @@ function runAnalysis({ checkBlunder = false } = {}) {
   renderThinking();
   renderControls();
 
-  const depth = state.mode === 'assist' ? 4 : 4;
-  const timeLimitMs = state.mode === 'screen' ? 750 : state.mode === 'assist' ? 900 : 1100;
+  const depth = 4;
+  const timeLimitMs = 750;
 
   const applyAnalysisResult = (result) => {
     state.isThinking = false;
@@ -1801,74 +1687,6 @@ window.addEventListener('pointercancel', () => {
 // UI Event Bindings
 // ============================================================
 
-// Mode switcher
-function setMode(newMode) {
-  if (state.mode === newMode) return;
-  if (state.mode === 'screen' && newMode !== 'screen') {
-    stopScreenShare({ fromTrackEnded: false });
-  }
-  cancelAsyncWork();
-  state.mode = newMode;
-  clearSelection();
-  clearSuggestions();
-  state.lastMoveQuality = null;
-  if (newMode === 'screen') {
-    tracker.setFlipped(state.flipped);
-  }
-  renderAll();
-
-  if (newMode === 'assist' && state.autoHint && !game.getStatus().isOver) {
-    runAnalysis({ checkBlunder: false });
-  } else if (newMode === 'play' && !game.getStatus().isOver && game.getTurn() !== state.playerSide) {
-    triggerAiMove();
-  }
-}
-
-els.modePlayBtn.addEventListener('click', () => setMode('play'));
-els.modeAssistBtn.addEventListener('click', () => setMode('assist'));
-els.modeScreenBtn.addEventListener('click', () => setMode('screen'));
-
-// Side choice in Play mode
-els.sideSelector.addEventListener('click', (e) => {
-  const btn = e.target.closest('.seg-btn');
-  if (!btn) return;
-  const side = btn.dataset.side;
-  if (side !== 'w' && side !== 'b') return;
-
-  cancelAsyncWork();
-  state.playerSide = side;
-  state.flipped = side === 'b';
-  clearSelection();
-  clearSuggestions();
-  renderAll();
-
-  if (!game.getStatus().isOver && game.getTurn() !== state.playerSide) {
-    triggerAiMove();
-  }
-});
-
-// Difficulty choice
-els.difficultySelector.addEventListener('click', (e) => {
-  const btn = e.target.closest('.seg-btn');
-  if (!btn) return;
-  const level = btn.dataset.level;
-  if (!level) return;
-  state.difficulty = level;
-  renderPlayerBars();
-  renderControls();
-});
-
-// Hint & Analyze buttons
-els.btnHint.addEventListener('click', () => runAnalysis({ checkBlunder: false }));
-els.btnAnalyzeNow.addEventListener('click', () => runAnalysis({ checkBlunder: false }));
-
-els.autoHintToggle.addEventListener('change', () => {
-  state.autoHint = els.autoHintToggle.checked;
-  if (state.autoHint && state.mode === 'assist' && !game.getStatus().isOver) {
-    runAnalysis({ checkBlunder: false });
-  }
-});
-
 // Suggestion card hover & click
 els.suggestionsList.addEventListener('mouseover', (e) => {
   const card = e.target.closest('.suggestion-card');
@@ -1930,21 +1748,12 @@ function handleUndo() {
   state.evalBeforeLastMove = null;
   state.nn.autoLearnedGameKey = null;
 
-  if (state.mode === 'play' && game.getTurn() === state.playerSide && game.getHistory().length >= 2) {
-    game.undo();
-    game.undo();
-  } else {
-    game.undo();
-  }
+  game.undo();
 
   renderAll();
-  if (state.mode === 'assist' && state.autoHint && !game.getStatus().isOver) {
+  syncTrackerAfterBoardChange({ silent: true });
+  if (!game.getStatus().isOver) {
     runAnalysis({ checkBlunder: false });
-  } else if (state.mode === 'screen') {
-    syncTrackerAfterBoardChange({ silent: true });
-    if (!game.getStatus().isOver) {
-      runAnalysis({ checkBlunder: false });
-    }
   }
 }
 
@@ -1961,13 +1770,9 @@ function handleRedo() {
   }
   renderAll();
 
-  if (state.mode === 'assist' && state.autoHint && !game.getStatus().isOver) {
+  syncTrackerAfterBoardChange({ silent: true });
+  if (!game.getStatus().isOver) {
     runAnalysis({ checkBlunder: false });
-  } else if (state.mode === 'screen') {
-    syncTrackerAfterBoardChange({ silent: true });
-    if (!game.getStatus().isOver) {
-      runAnalysis({ checkBlunder: false });
-    }
   }
 }
 
@@ -1985,13 +1790,7 @@ function handleNewGame() {
   els.fenError.classList.add('hidden');
   renderAll();
 
-  if (state.mode === 'play' && state.playerSide === 'b') {
-    triggerAiMove();
-  } else if (state.mode === 'assist' && state.autoHint) {
-    runAnalysis({ checkBlunder: false });
-  } else if (state.mode === 'screen') {
-    syncTrackerAfterBoardChange({ silent: true });
-  }
+  syncTrackerAfterBoardChange({ silent: true });
 }
 
 function setBoardFlipped(nextFlipped) {
@@ -2002,7 +1801,7 @@ function setBoardFlipped(nextFlipped) {
   renderPlayerBars();
   renderEvalBar();
   renderScreenControls();
-  if (state.mode === 'screen' && state.screen.sharing) {
+  if (state.screen.sharing) {
     syncTrackerAfterBoardChange({ silent: true });
   }
 }
@@ -2066,17 +1865,9 @@ els.btnLoadFen.addEventListener('click', () => {
   renderAll();
   showToast('Đã tải thế cờ từ FEN.');
 
+  syncTrackerAfterBoardChange({ silent: true });
   if (!game.getStatus().isOver) {
-    if (state.mode === 'assist' && state.autoHint) {
-      runAnalysis({ checkBlunder: false });
-    } else if (state.mode === 'play' && game.getTurn() !== state.playerSide) {
-      triggerAiMove();
-    } else if (state.mode === 'screen') {
-      syncTrackerAfterBoardChange({ silent: true });
-      runAnalysis({ checkBlunder: false });
-    }
-  } else if (state.mode === 'screen') {
-    syncTrackerAfterBoardChange({ silent: true });
+    runAnalysis({ checkBlunder: false });
   }
 });
 
@@ -2168,6 +1959,10 @@ function renderScreenControls() {
   els.btnScreenCalibrate.disabled = !sc.sharing;
   els.btnScreenSyncRef.disabled = !sc.sharing;
   els.btnScreenRecognize.disabled = !sc.sharing;
+  els.btnScreenCalibrateCurrent.disabled = !sc.sharing;
+  for (const btn of els.screenTurnSelector.querySelectorAll('.seg-btn')) {
+    btn.classList.toggle('active', btn.dataset.turn === sc.resyncTurn);
+  }
 
   // Toggle tracking button appearance
   if (sc.tracking) {
@@ -2876,6 +2671,45 @@ function handleScreenAutoDetect({ silentIfNotFound = false } = {}) {
   return true;
 }
 
+function saveVisionTemplates() {
+  try {
+    const exported = tracker.exportTemplates();
+    localStorage.setItem(VISION_TEMPLATES_KEY, JSON.stringify(exported));
+  } catch (err) {
+    console.warn('Không thể lưu mẫu hiệu chuẩn vào localStorage:', err);
+  }
+}
+
+// Join a game in progress on a new site: user makes the app board match the screen (FEN), then learns templates from it
+function handleScreenCalibrateCurrent() {
+  const frame = captureCurrentFrameFeatures();
+  if (!frame) {
+    showToast('Chưa có khung hình để hiệu chuẩn.');
+    return;
+  }
+
+  tracker.setFlipped(state.flipped);
+  const grid = game.getBoard().map((row) => row.map((cell) => (cell ? cell.color + cell.type : null)));
+  const res = tracker.calibrateFromGrid(frame.features, grid);
+  if (!res || !res.ok) {
+    if (res?.missing?.length) {
+      const names = res.missing.map((code) => `${PIECE_NAMES_VI[code[1]]} ${code[0] === 'w' ? 'Trắng' : 'Đen'}`);
+      showToast(`Thế cờ thiếu quân để học mẫu: ${names.join(', ')}. Hãy hiệu chuẩn bằng thế ban đầu trước.`);
+    } else {
+      showToast('Hiệu chuẩn thất bại — kiểm tra lại khung 8×8 trên màn hình.');
+    }
+    return;
+  }
+
+  saveVisionTemplates();
+  tracker.setReferenceFrame(frame.features);
+  state.screen.hasReference = true;
+  state.screen.consecutiveMismatchCount = 0;
+  setScreenStatus('matched', 'Đã hiệu chuẩn theo thế cờ hiện tại');
+  renderScreenControls();
+  showToast('Đã học mẫu quân cờ từ thế hiện tại. Các lần sau chỉ cần nhấn "Định hình lại thế cờ".');
+}
+
 function handleScreenCalibrate() {
   const frame = captureCurrentFrameFeatures();
   if (!frame) {
@@ -2890,12 +2724,7 @@ function handleScreenCalibrate() {
     return;
   }
 
-  try {
-    const exported = tracker.exportTemplates();
-    localStorage.setItem(VISION_TEMPLATES_KEY, JSON.stringify(exported));
-  } catch (err) {
-    console.warn('Không thể lưu mẫu hiệu chuẩn vào localStorage:', err);
-  }
+  saveVisionTemplates();
 
   cancelAsyncWork();
   closePromotionModal();
@@ -2975,7 +2804,7 @@ function inferCastlingRightsFromPlacement(fenPlacement) {
 
 function handleScreenRecognizeFullBoard() {
   if (!tracker.hasTemplates()) {
-    showToast('Chưa hiệu chuẩn! Hãy nhấn "Hiệu chuẩn (Thế ban đầu)" trước.');
+    showToast('Chưa hiệu chuẩn! Nhấn "Hiệu chuẩn (Thế ban đầu)", hoặc nhập FEN khớp màn hình rồi nhấn "Hiệu chuẩn theo thế hiện tại".');
     return;
   }
 
@@ -2992,15 +2821,30 @@ function handleScreenRecognizeFullBoard() {
     return;
   }
 
-  const turn = game.getTurn();
   const castling = inferCastlingRightsFromPlacement(res.fenPlacement);
-  const fullFen = `${res.fenPlacement} ${turn} ${castling} - 0 1`;
-
-  const loaded = game.loadFen(fullFen);
-  if (!loaded || !loaded.ok) {
-    showToast(`Thế cờ nhận diện chưa hợp lệ: ${loaded?.error || 'Kiểm tra lại khung 8×8'}`);
+  const fenFor = (turn) => `${res.fenPlacement} ${turn} ${castling} - 0 1`;
+  let turn = state.screen.resyncTurn;
+  const probe = new ChessGame();
+  const loadedProbe = probe.loadFen(fenFor(turn));
+  if (!loadedProbe || !loadedProbe.ok) {
+    showToast(`Thế cờ nhận diện chưa hợp lệ: ${loadedProbe?.error || 'Kiểm tra lại khung 8×8'}`);
     return;
   }
+
+  // The side that just moved can't be in check: if it is, the turn must be the other side
+  const other = turn === 'w' ? 'b' : 'w';
+  const switched = probe.inCheck(other);
+  if (switched) {
+    if (probe.inCheck(turn)) {
+      showToast('Cả hai Vua đều đang bị chiếu — nhận diện sai, hãy kiểm tra khung 8×8 và chiều bàn cờ.');
+      return;
+    }
+    turn = other;
+    state.screen.resyncTurn = turn;
+    showToast(`Vua ${turn === 'w' ? 'Đen' : 'Trắng'} đang bị chiếu nên đã đổi lượt đi thành ${turn === 'w' ? 'Trắng' : 'Đen'}.`);
+  }
+
+  game.loadFen(fenFor(turn));
 
   cancelAsyncWork();
   closePromotionModal();
@@ -3010,6 +2854,7 @@ function handleScreenRecognizeFullBoard() {
   state.mateIn = null;
   state.evalBeforeLastMove = null;
   state.lastMoveQuality = null;
+  state.nn.autoLearnedGameKey = null;
   els.fenError.classList.add('hidden');
 
   tracker.setReferenceFrame(frame.features);
@@ -3017,11 +2862,17 @@ function handleScreenRecognizeFullBoard() {
   state.screen.consecutiveMismatchCount = 0;
   const confPct = Math.round((res.confidence ?? 0) * 100);
   state.screen.lastMatchedUntil = performance.now() + 2500;
-  setScreenStatus('matched', `Đã nhận diện toàn bàn cờ (${confPct}%)`);
+  setScreenStatus('matched', `Đã định hình lại thế cờ (${confPct}%)`);
   renderAll();
-  showToast(`Đã nhận diện toàn bàn cờ (độ tin cậy ${confPct}%).`);
+  if (confPct < 60) {
+    showToast(`Độ tin cậy thấp (${confPct}%) — so lại bàn cờ, sai thì sửa bằng FEN.`);
+  } else if (!switched) {
+    showToast(`Đã định hình lại thế cờ (độ tin cậy ${confPct}%), ${turn === 'w' ? 'Trắng' : 'Đen'} đi.`);
+  }
 
-  if (!game.getStatus().isOver) {
+  if (!state.screen.tracking) {
+    startScreenTracking(); // also runs the analysis
+  } else if (!game.getStatus().isOver) {
     runAnalysis({ checkBlunder: false });
   }
 }
@@ -3146,7 +2997,7 @@ function attemptAutoFullBoardResync(features) {
 
 function pollScreenFrame() {
   const sc = state.screen;
-  if (!sc.sharing || !sc.tracking || state.mode !== 'screen') return;
+  if (!sc.sharing || !sc.tracking) return;
 
   const gStatus = game.getStatus();
   if (gStatus.isOver) {
@@ -3359,6 +3210,13 @@ els.btnScreenToggleTrack.addEventListener('click', toggleScreenTracking);
 els.btnScreenCalibrate.addEventListener('click', handleScreenCalibrate);
 els.btnScreenSyncRef.addEventListener('click', () => handleScreenSyncReference({ silent: false }));
 els.btnScreenRecognize.addEventListener('click', handleScreenRecognizeFullBoard);
+els.btnScreenCalibrateCurrent.addEventListener('click', handleScreenCalibrateCurrent);
+els.screenTurnSelector.addEventListener('click', (e) => {
+  const turn = e.target.closest('.seg-btn')?.dataset.turn;
+  if (turn !== 'w' && turn !== 'b') return;
+  state.screen.resyncTurn = turn;
+  renderScreenControls();
+});
 
 els.screenOrientationSelector.addEventListener('click', (e) => {
   const btn = e.target.closest('.seg-btn');
@@ -3378,7 +3236,7 @@ if (els.selectAiEngine) {
     if (nextEngine === 'nn-cuda' && !state.nn.online) {
       showToast('Server NN chưa bật — sẽ tự động dùng JS CPU cho đến khi server sẵn sàng.');
     }
-    if (!game.getStatus().isOver && (state.mode === 'assist' || state.mode === 'screen')) {
+    if (!game.getStatus().isOver) {
       runAnalysis({ checkBlunder: false });
     }
   });

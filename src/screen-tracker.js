@@ -1162,7 +1162,15 @@ export class ScreenBoardTracker {
   }
 
   calibrateFromStartPosition(squareFeatures) {
-    if (!isValidSquareFeatures(squareFeatures)) {
+    return this.calibrateFromGrid(squareFeatures, START_POSITION_GRID);
+  }
+
+  /**
+   * Learn templates from any known position. grid[boardRow][boardCol] is a code like 'wp' or null (row 0 = rank 8).
+   * Piece types absent from the grid keep their existing template; if there is none, returns { ok: false, missing }.
+   */
+  calibrateFromGrid(squareFeatures, grid) {
+    if (!isValidSquareFeatures(squareFeatures) || !Array.isArray(grid) || grid.length !== 8) {
       return { ok: false, pieceCount: 0 };
     }
 
@@ -1176,15 +1184,17 @@ export class ScreenBoardTracker {
     for (let row = 0; row < 8; row++) {
       for (let col = 0; col < 8; col++) {
         const [boardRow, boardCol] = visualToBoard(row, col, this.flipped);
-        const code = START_POSITION_GRID[boardRow][boardCol];
+        const code = grid[boardRow]?.[boardCol] || null;
         const isLight = isLightBoardSquare(boardRow, boardCol);
         const feat = squareFeatures[row][col];
 
         if (!code) {
           if (isLight) emptyLightSamples.push(feat);
           else emptyDarkSamples.push(feat);
-        } else {
+        } else if (pieceSamples[code]) {
           pieceSamples[code].push({ feat, isLight });
+        } else {
+          return { ok: false, pieceCount: 0, missing: [] };
         }
       }
     }
@@ -1202,20 +1212,25 @@ export class ScreenBoardTracker {
     };
 
     let pieceCount = 0;
+    const missing = [];
     for (let i = 0; i < PIECE_CODES.length; i++) {
       const code = PIECE_CODES[i];
       if (pieceSamples[code].length > 0) {
         templates[code] = buildPieceTemplate(pieceSamples[code], emptyLight, emptyDark);
         pieceCount++;
+      } else if (this.templates?.[code]) {
+        templates[code] = this.templates[code];
+      } else {
+        missing.push(code);
       }
     }
 
-    if (pieceCount < PIECE_CODES.length) {
-      return { ok: false, pieceCount };
+    if (missing.length > 0) {
+      return { ok: false, pieceCount, missing };
     }
 
     this.templates = templates;
-    return { ok: true, pieceCount };
+    return { ok: true, pieceCount, missing };
   }
 
   exportTemplates() {

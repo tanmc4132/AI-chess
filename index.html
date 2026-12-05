@@ -20,21 +20,9 @@
         </div>
         <div class="brand-text">
           <h1>Trợ Lý Cờ Vua</h1>
-          <span class="brand-subtitle">Phân tích nước đi &amp; Đấu AI</span>
+          <span class="brand-subtitle">Theo dõi màn hình &amp; phân tích nước đi</span>
         </div>
       </div>
-
-      <nav class="mode-switcher" role="tablist" aria-label="Chế độ chơi">
-        <button id="mode-play-btn" class="mode-btn active" role="tab" aria-selected="true" data-mode="play">
-          Chơi với AI
-        </button>
-        <button id="mode-assist-btn" class="mode-btn" role="tab" aria-selected="false" data-mode="assist">
-          Trợ lý phân tích
-        </button>
-        <button id="mode-screen-btn" class="mode-btn" role="tab" aria-selected="false" data-mode="screen">
-          Theo dõi màn hình
-        </button>
-      </nav>
 
       <div class="header-actions">
         <button id="btn-always-on-top" class="icon-btn hidden" type="button" title="Ghim cửa sổ luôn nổi trên cùng" aria-label="Ghim cửa sổ luôn nổi trên cùng" aria-pressed="false">
@@ -60,7 +48,7 @@
         <div class="player-bar" id="player-top">
           <div class="player-identity">
             <span class="side-dot side-black" id="top-side-dot"></span>
-            <span class="player-name" id="top-player-name">Đen (AI)</span>
+            <span class="player-name" id="top-player-name">Đen (Màn hình)</span>
             <span class="turn-pill hidden" id="top-turn-pill">Đến lượt</span>
           </div>
           <div class="captured-row">
@@ -101,7 +89,7 @@
         <div class="player-bar" id="player-bottom">
           <div class="player-identity">
             <span class="side-dot side-white" id="bottom-side-dot"></span>
-            <span class="player-name" id="bottom-player-name">Trắng (Bạn)</span>
+            <span class="player-name" id="bottom-player-name">Trắng (Màn hình)</span>
             <span class="turn-pill" id="bottom-turn-pill">Đến lượt</span>
           </div>
           <div class="captured-row">
@@ -127,50 +115,8 @@
       <aside class="sidebar">
         <!-- Controls Card -->
         <section class="panel controls-panel">
-          <!-- Play vs AI Settings -->
-          <div id="play-controls" class="mode-panel">
-            <div class="control-row">
-              <label class="control-label">Chọn bên</label>
-              <div class="segmented" id="side-selector">
-                <button type="button" class="seg-btn active" data-side="w">♔ Trắng</button>
-                <button type="button" class="seg-btn" data-side="b">♚ Đen</button>
-              </div>
-            </div>
-
-            <div class="control-row">
-              <label class="control-label" for="difficulty-select">Cấp độ AI</label>
-              <div class="segmented segmented-4" id="difficulty-selector">
-                <button type="button" class="seg-btn" data-level="easy">Dễ</button>
-                <button type="button" class="seg-btn active" data-level="medium">Trung bình</button>
-                <button type="button" class="seg-btn" data-level="hard">Khó</button>
-                <button type="button" class="seg-btn" data-level="master">Cao thủ</button>
-              </div>
-            </div>
-
-            <button id="btn-hint" class="btn btn-primary btn-full" type="button">
-              <span aria-hidden="true">💡</span> Gợi ý nước đi
-            </button>
-          </div>
-
-          <!-- Assistant Mode Settings -->
-          <div id="assist-controls" class="mode-panel hidden">
-            <p class="assist-desc">
-              Nhập nước đi cho cả Trắng và Đen để phân tích thế cờ trực tiếp và xem 3 nước đi tốt nhất.
-            </p>
-            <div class="assist-row">
-              <label class="toggle-switch" for="auto-hint-toggle">
-                <input type="checkbox" id="auto-hint-toggle" checked />
-                <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                <span class="toggle-label">Tự động gợi ý</span>
-              </label>
-              <button id="btn-analyze-now" class="btn btn-primary btn-sm" type="button">
-                Phân tích ngay
-              </button>
-            </div>
-          </div>
-
           <!-- Screen Tracker Mode Settings -->
-          <div id="screen-controls" class="mode-panel hidden">
+          <div id="screen-controls" class="mode-panel">
             <video id="screen-video" class="hidden" autoplay playsinline muted></video>
 
             <div class="screen-status-row">
@@ -221,9 +167,23 @@
                   ⟳ Đặt mốc hiện tại
                 </button>
               </div>
-              <button id="btn-screen-recognize" class="btn btn-ghost btn-sm btn-full" type="button" disabled title="Nhận diện lại toàn bộ 64 ô từ màn hình (cần hiệu chuẩn trước)">
-                ⊞ Nhận diện toàn bàn cờ
-              </button>
+            </div>
+
+            <!-- Join a game in progress: rebuild the whole position from the screen -->
+            <div class="screen-resync">
+              <div class="control-label">Định hình lại thế cờ (ván đang diễn ra)</div>
+              <div class="segmented" id="screen-turn-selector" aria-label="Bên đến lượt đi trên màn hình">
+                <button type="button" class="seg-btn active" data-turn="w">Trắng đi</button>
+                <button type="button" class="seg-btn" data-turn="b">Đen đi</button>
+              </div>
+              <div class="screen-sub-grid">
+                <button id="btn-screen-recognize" class="btn btn-primary btn-sm" type="button" disabled title="Đọc toàn bộ 64 ô từ màn hình, nạp thế cờ với lượt đi đã chọn rồi theo dõi tiếp (cần hiệu chuẩn trước)">
+                  ⊞ Định hình lại thế cờ
+                </button>
+                <button id="btn-screen-calibrate-current" class="btn btn-secondary btn-sm" type="button" disabled title="Học mẫu quân cờ từ thế cờ đang hiện trong app (nhập FEN cho khớp màn hình trước)">
+                  ◎ Hiệu chuẩn theo thế hiện tại
+                </button>
+              </div>
             </div>
           </div>
 
