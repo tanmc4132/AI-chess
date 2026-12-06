@@ -8,7 +8,7 @@
     "test": "node tests/engine.test.mjs",
     "start": "node serve.mjs",
     "desktop": "electron .",
-    "build:exe": "npm run build:core && electron-builder --win portable --x64",
+    "build:exe": "npm run build:core && node tools/copy-model.mjs && electron-builder --win portable --x64",
     "nn:server": "python ai-server/server.py",
     "build:core": "node chess-core/build.mjs"
   },
@@ -34,6 +34,10 @@
           "!__pycache__/**",
           "!data/**"
         ]
+      },
+      {
+        "from": "build-model",
+        "to": "ai-server/data"
       }
     ],
     "win": {
