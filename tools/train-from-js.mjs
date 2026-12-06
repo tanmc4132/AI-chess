@@ -14,10 +14,23 @@
 // --pgn: learn from human games instead (e.g. the Lichess Elite Database). Only games with
 // [Termination "Normal"] are used (time forfeits say nothing about the position); --arena-every
 // then counts chunks.
+//
+//   ... --pgn games.pgn --teacher stockfish [--sf-nodes 30000] [--sf-workers 12]
+//
+// --teacher stockfish: the PGN only supplies positions; Stockfish labels each (after ply 8) with a
+// policy (softmax over its MultiPV 3 scores) and a value (its WDL, blended with the game result).
+//
+//   ... --arena-only --arena-vs stockfish [--sf-elo 2000] [--arena-games 50]
+//
+// --arena-vs stockfish: measure against Stockfish at a limited Elo and print an Elo estimate. It
+// does not touch the app's NN gate (that stays the JS arena; a Stockfish-taught run ends with one).
+// --stockfish PATH: the engine (default: %APPDATA%/TroLyCoVua/lichess-train/stockfish/...).
 import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import readline from 'node:readline';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { ChessGame } from '../src/rules.js';
 import { ChessAI } from '../src/ai.js';
@@ -71,6 +84,115 @@ const PGN = opt('pgn', null);
 const MAX_GAMES = Number(opt('max-games', 100000));
 const CHUNK = Number(opt('chunk', 1000));
 const SKIP = Number(opt('skip', 0)); // --pgn: skip the first N usable games (already learned)
+
+const TEACHER = opt('teacher', 'human');
+const ARENA_VS = opt('arena-vs', 'js');
+const SF_PATH = opt(
+  'stockfish',
+  path.join(process.env.APPDATA || '', 'TroLyCoVua/lichess-train/stockfish/stockfish/stockfish-windows-x86-64-universal.exe')
+);
+const SF_NODES = Number(opt('sf-nodes', 30000));
+const SF_WORKERS = Number(opt('sf-workers', Math.max(1, os.cpus().length - 4)));
+const SF_ELO = Number(opt('sf-elo', 2000));
+const SF_SKIP_PLIES = 8; // openings repeat in every game; the NN already knows them from human games
+const SF_VALUE_WEIGHT = 0.75; // value = 0.75 * Stockfish WDL + 0.25 * game result (NNUE-style lambda)
+const SF_POLICY_TEMP_CP = 50; // policy over MultiPV moves: exp((cp - best cp) / 50)
+
+// One UCI engine process, one search at a time.
+class Uci {
+  constructor(options) {
+    this.p = spawn(SF_PATH, [], { stdio: ['pipe', 'pipe', 'ignore'] });
+    this.info = [];
+    this.pending = null;
+    this.p.on('error', (e) => this.fail(e));
+    this.p.on('exit', (code) => this.fail(new Error(`Stockfish thoát (mã ${code})`)));
+    readline.createInterface({ input: this.p.stdout }).on('line', (l) => {
+      if (!this.pending) return;
+      if (l.startsWith('bestmove')) {
+        const { resolve } = this.pending;
+        this.pending = null;
+        resolve({ info: this.info, best: l.split(' ')[1] });
+        this.info = [];
+      } else if (l.startsWith('info') && l.includes(' pv ')) this.info.push(l);
+    });
+    for (const [k, v] of Object.entries(options)) this.p.stdin.write(`setoption name ${k} value ${v}\n`);
+  }
+  fail(e) {
+    if (this.pending) this.pending.reject(e);
+    this.pending = null;
+  }
+  search(fen, go) {
+    return new Promise((resolve, reject) => {
+      this.pending = { resolve, reject };
+      this.p.stdin.write(`position fen ${fen}\ngo ${go}\n`);
+    });
+  }
+  quit() {
+    this.p.removeAllListeners('exit');
+    this.p.stdin.end('quit\n');
+  }
+}
+
+const uciMove = (u) => ({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || null });
+const sqIdx = (sq) => (sq.charCodeAt(1) - 49) * 8 + (sq.charCodeAt(0) - 97); // a1 = 0, as nn_model
+const UCI_INFO = /multipv (\d+) score (cp|mate) (-?\d+)(?: \w+bound)? wdl (\d+) (\d+) (\d+).*? pv (\S+)/;
+
+// Stockfish MultiPV output -> { pi: [[from*64+to, prob]], value (side to move), best } or null
+function sfLabel(info) {
+  const lines = new Map(); // last (deepest) line per MultiPV rank
+  for (const l of info) {
+    const m = UCI_INFO.exec(l);
+    if (!m) continue;
+    const n = Number(m[3]);
+    const cp = m[2] === 'cp' ? n : n > 0 ? 100000 - n : -100000 - n;
+    lines.set(m[1], { cp, wdl: [Number(m[4]), Number(m[5]), Number(m[6])], move: m[7] });
+  }
+  const best = lines.get('1');
+  if (!best) return null;
+  const ws = [...lines.values()].map((l) => [l.move, Math.exp((l.cp - best.cp) / SF_POLICY_TEMP_CP)]);
+  const total = ws.reduce((a, [, w]) => a + w, 0);
+  const pi = ws.map(([u, w]) => {
+    const mv = uciMove(u);
+    return [sqIdx(mv.from) * 64 + sqIdx(mv.to), w / total];
+  });
+  return { pi, value: (best.wdl[0] - best.wdl[2]) / 1000, best: uciMove(best.move) };
+}
+
+// Replace each game's moves (from ply SF_SKIP_PLIES) by Stockfish-labelled positions.
+async function labelGames(games) {
+  const tasks = [];
+  for (const g of games) {
+    const white = g.result === '1-0' ? 1 : g.result === '0-1' ? -1 : 0;
+    g.labelled = [];
+    for (const m of g.moves.slice(SF_SKIP_PLIES)) tasks.push({ g, fen: m.fen, white });
+  }
+  const engines = Array.from({ length: SF_WORKERS }, () => new Uci({ Threads: 1, Hash: 16, MultiPV: 3, UCI_ShowWDL: 'true' }));
+  let next = 0;
+  let done = 0;
+  try {
+    await Promise.all(
+      engines.map(async (sf) => {
+        while (next < tasks.length) {
+          const t = tasks[next++];
+          const lab = sfLabel((await sf.search(t.fen, `nodes ${SF_NODES}`)).info);
+          if (++done % 500 === 0) process.stdout.write(`\r  Stockfish chấm: ${done}/${tasks.length} thế cờ`);
+          if (!lab) continue;
+          const result = t.fen.split(' ')[1] === 'w' ? t.white : -t.white;
+          t.g.labelled.push({
+            fen: t.fen,
+            ...lab.best,
+            pi: lab.pi,
+            value: SF_VALUE_WEIGHT * lab.value + (1 - SF_VALUE_WEIGHT) * result,
+          });
+        }
+      })
+    );
+  } finally {
+    engines.forEach((e) => e.quit());
+  }
+  process.stdout.write('\n');
+  return games.map((g) => ({ moves: g.labelled, result: g.result })).filter((g) => g.moves.length);
+}
 
 const RESULTS = new Set(['1-0', '0-1', '1/2-1/2']);
 
@@ -206,8 +328,12 @@ const ARENA_OPENINGS = [
 
 const ARENA_GAMES = Number(opt('arena-games', 12)); // 2 per opening, up to 2 x ARENA_OPENINGS.length
 
-async function arena() {
+async function arena(vs = ARENA_VS) {
   const score = { wins: 0, draws: 0, losses: 0 };
+  // Stockfish side: 1 thread, limited Elo, 300 ms/move
+  const sf = vs === 'stockfish' ? new Uci({ Threads: 1, UCI_LimitStrength: 'true', UCI_Elo: SF_ELO }) : null;
+  const name = sf ? `Stockfish ${SF_ELO}` : 'JS';
+  try {
   for (const opening of ARENA_OPENINGS.slice(0, Math.ceil(ARENA_GAMES / 2))) {
     for (const nnWhite of [true, false]) {
       const g = new ChessGame();
@@ -219,9 +345,11 @@ async function arena() {
         const nnTurn = (g.getTurn() === 'w') === nnWhite;
         const mv = nnTurn
           ? (await post('/analyze', { fen: g.toFen(), timeLimitMs: 900, topN: 1 })).bestMove
-          : ai.analyze(g, { depth: 4, timeLimitMs: 1100, topN: 1 }).bestMove;
+          : sf
+            ? uciMove((await sf.search(g.toFen(), 'movetime 300')).best)
+            : ai.analyze(g, { depth: 4, timeLimitMs: 1100, topN: 1 }).bestMove;
         if (!mv || !g.makeMove({ from: mv.from, to: mv.to, promotion: mv.promotion || undefined })) {
-          throw new Error(`${nnTurn ? 'NN' : 'JS'} illegal move ${JSON.stringify(mv)} at ${g.toFen()}`);
+          throw new Error(`${nnTurn ? 'NN' : name} illegal move ${JSON.stringify(mv)} at ${g.toFen()}`);
         }
         plies++;
         status = g.getStatus();
@@ -230,10 +358,20 @@ async function arena() {
       if (result === '1/2-1/2') score.draws++;
       else if ((result === '1-0') === nnWhite) score.wins++;
       else score.losses++;
-      process.stdout.write(`\r  đấu thử NN vs JS: thắng ${score.wins} · hòa ${score.draws} · thua ${score.losses}`);
+      process.stdout.write(`\r  đấu thử NN vs ${name}: thắng ${score.wins} · hòa ${score.draws} · thua ${score.losses}`);
     }
   }
+  } finally {
+    sf?.quit();
+  }
   process.stdout.write('\n');
+  if (sf) {
+    const n = score.wins + score.draws + score.losses;
+    const s = Math.min(0.99, Math.max(0.01, (score.wins + score.draws / 2) / n));
+    const elo = SF_ELO - 400 * Math.log10(1 / s - 1);
+    console.log(`  => điểm NN ${(s * 100).toFixed(0)}% trước Stockfish ${SF_ELO} — NN ước chừng ~${elo.toFixed(0)} Elo (theo thang UCI_Elo của Stockfish)`);
+    return { score: s, elo };
+  }
   const { arena: a } = await post('/arena', score);
   console.log(`  => điểm NN ${(a.score * 100).toFixed(0)}% — ${a.passed ? 'ĐẠT: app sẽ dùng NN để gợi ý' : 'chưa đạt (cần ≥55%): app vẫn gợi ý bằng JS'}`);
   return a;
@@ -253,6 +391,7 @@ if (ARENA_ONLY) {
   const arenaEvery = Number(opt('arena-every', 50));
   const totalChunks = Math.ceil(MAX_GAMES / CHUNK);
   console.log(`Học từ ván PGN: ${MAX_GAMES} ván (${totalChunks} lô × ${CHUNK}), mỗi thế cờ học ~${reuse} lần`);
+  if (TEACHER === 'stockfish') console.log(`  thầy: Stockfish ${SF_NODES} node/thế cờ, ${SF_WORKERS} tiến trình`);
   let training = Promise.resolve();
   let chunk = [];
   let chunkNo = 0;
@@ -261,8 +400,9 @@ if (ARENA_ONLY) {
   const t0 = Date.now();
   const flush = async () => {
     chunkNo++;
-    const games = chunk;
+    let games = chunk;
     chunk = [];
+    if (TEACHER === 'stockfish') games = await labelGames(games); // CPU labels while the GPU trains the previous chunk
     await training; // the GPU trains one chunk while the next is parsed
     const no = chunkNo;
     training = post('/learn/games', { games, sampleReuse: reuse }).then((res) =>
@@ -292,6 +432,7 @@ if (ARENA_ONLY) {
   if (chunk.length) await flush();
   await training;
   if (arenaAt !== chunkNo) await arena(); // the file ran out before --max-games
+  if (ARENA_VS !== 'js') await arena('js'); // keep the app's NN gate up to date
 } else {
   console.log(`Học từ engine JS: ${ROUNDS} vòng × ${GAMES} ván, độ sâu ${DEPTH}, ${WORKERS} luồng`);
   const learn = (round, games, t0) =>

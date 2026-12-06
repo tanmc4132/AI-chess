@@ -674,6 +674,19 @@ def test_legacy_checkpoint_migration() -> None:
         shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
+def test_per_move_value_overrides_result() -> None:
+    from nn_model import NeuralChessEngine
+
+    E = NeuralChessEngine
+    moves = [
+        {"fen": START_FEN, "from": "e2", "to": "e4", "value": 0.3},
+        {"fen": START_FEN, "from": "e2", "to": "e4", "value": 5},  # clamped
+        {"fen": START_FEN, "from": "e2", "to": "e4", "value": "x"},  # ignored -> game result
+    ]
+    vals = [smp["value"] for smp in E._game_samples(E, moves, "0-1")]
+    assert vals == [0.3, 1.0, -1.0], vals
+
+
 def test_learn_from_game_mixed_precision_and_checkpoint_reload() -> None:
     from nn_model import NeuralChessEngine
 
@@ -1372,6 +1385,7 @@ def main() -> int:
         run_test("Self-play weights publish & worker reload", test_selfplay_weights_publish_and_reload)
         run_test("Multi-process self-play: quota, learning, continuous stop, no leftover workers", test_multiprocess_selfplay)
         run_test("JS distillation (/learn/games fresh_only) & arena gate persists", test_js_distillation_batch_and_arena_gate)
+        run_test("Per-move value (Stockfish label) overrides game result", test_per_move_value_overrides_result)
     else:
         skip_test("SE-ResNet 15x192 conv-policy CUDA forward pass & paramCount > 10M", "PyTorch not installed")
         skip_test("Conv policy head maps (to-channel, from-square) -> from*64+to", "PyTorch not installed")

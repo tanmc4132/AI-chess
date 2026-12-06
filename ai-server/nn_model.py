@@ -1032,6 +1032,10 @@ class NeuralChessEngine:
             try:
                 turn = fen.strip().split()[1]
                 val_target = white_outcome if turn == "w" else -white_outcome
+                # per-position value (side to move), e.g. a Stockfish label, overrides the game result
+                v = entry.get("value")
+                if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                    val_target = max(-1.0, min(1.0, float(v)))
                 p_idx = move_to_policy_index(from_sq, to_sq)
                 sample: Dict[str, Any] = {"fen": fen, "move_idx": p_idx, "value": float(val_target)}
                 pi = self._clean_policy_target(entry.get("pi"))
